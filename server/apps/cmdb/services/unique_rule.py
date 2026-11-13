@@ -100,6 +100,7 @@ class UniqueRuleCheckContext:
     unique_rules: list[ModelUniqueRule] = field(default_factory=list)
     builtin_unique_fields: set[str] = field(default_factory=set)
     legacy_unique_fields: set[str] = field(default_factory=set)
+    duplicate_field_ids: set[str] = field(default_factory=set)
 
 
 @dataclass(slots=True, frozen=True)
@@ -448,6 +449,24 @@ def reorder_unique_rules(rules: list[ModelUniqueRule]) -> list[ModelUniqueRule]:
     return [ModelUniqueRule(rule_id=rule.rule_id, order=index, field_ids=list(rule.field_ids)) for index, rule in enumerate(rules, start=1)]
 
 
+def _context_from_model_info(model_info: dict[str, Any]) -> UniqueRuleCheckContext:
+    model_id = str(model_info.get("model_id") or "")
+    attrs = parse_attrs(model_info.get("attrs", "[]"))
+    attrs_by_id = {attr.get("attr_id"): attr for attr in attrs if isinstance(attr, dict) and attr.get("attr_id") and not attr.get("is_display_field")}
+    legacy_unique_fields = {attr_id for attr_id, attr in attrs_by_id.items() if attr.get("is_only") and attr_id != "inst_name"}
+
+    from apps.cmdb.model_ops.extensions import get_model_enterprise_extension
+
+    return UniqueRuleCheckContext(
+        model_id=model_id,
+        attrs_by_id=attrs_by_id,
+        unique_rules=parse_unique_rules(model_info.get("unique_rules", "[]")),
+        builtin_unique_fields={"inst_name"},
+        legacy_unique_fields=legacy_unique_fields,
+        duplicate_field_ids=set(get_model_enterprise_extension().duplicate_detection_field_ids_from_model(model_info)),
+    )
+
+
 def build_unique_rule_context(model_id: str) -> UniqueRuleCheckContext:
     """
     加载模型字段、inst_name、历史 is_only、extra unique_rules，构建统一检查上下文。
@@ -465,18 +484,7 @@ def build_unique_rule_context(model_id: str) -> UniqueRuleCheckContext:
     model_info = search_model_info(model_id)
     if not model_info:
         raise BaseAppException("模型不存在")
-
-    attrs = parse_attrs(model_info.get("attrs", "[]"))
-    attrs_by_id = {attr.get("attr_id"): attr for attr in attrs if isinstance(attr, dict) and attr.get("attr_id") and not attr.get("is_display_field")}
-    legacy_unique_fields = {attr_id for attr_id, attr in attrs_by_id.items() if attr.get("is_only") and attr_id != "inst_name"}
-
-    return UniqueRuleCheckContext(
-        model_id=model_id,
-        attrs_by_id=attrs_by_id,
-        unique_rules=parse_unique_rules(model_info.get("unique_rules", "[]")),
-        builtin_unique_fields={"inst_name"},
-        legacy_unique_fields=legacy_unique_fields,
-    )
+    return _context_from_model_info(model_info)
 
 
 def list_unique_rules(model_id: str) -> list[dict[str, Any]]:
@@ -526,7 +534,13 @@ def list_unique_rule_candidate_fields(model_id: str, editing_rule_id: str | None
     candidates: list[UniqueRuleFieldMeta] = []
     for attr_id, attr in ctx.attrs_by_id.items():
         attr_type = str(attr.get("attr_type") or "")
-        selectable, disabled_reason = _evaluate_field_selectability(attr_id, attr, attr_type, occupied_field_ids)
+        selectable, disabled_reason = _evaluate_field_selectability(
+            attr_id,
+            attr,
+            attr_type,
+            occupied_field_ids,
+            ctx.duplicate_field_ids,
+        )
 
         candidates.append(
             UniqueRuleFieldMeta(
@@ -547,6 +561,7 @@ def _evaluate_field_selectability(
     attr: dict[str, Any],
     attr_type: str,
     occupied_field_ids: set[str],
+    duplicate_field_ids: set[str] | None = None,
 ) -> tuple[bool, str]:
     if attr_id == "inst_name":
         return False, "inst_name 为内置唯一字段，不支持加入额外唯一规则"
@@ -560,6 +575,8 @@ def _evaluate_field_selectability(
         return False, "枚举、标签、布尔字段不可加入唯一规则"
     if attr_id in occupied_field_ids:
         return False, "该字段已被其他唯一规则使用"
+    if attr_id in (duplicate_field_ids or set()):
+        return False, "字段已被重复性检测使用，请先删除对应检测规则"
     return True, ""
 
 
@@ -608,6 +625,8 @@ def validate_unique_rule_payload(
             raise BaseAppException(f"字段 {_get_attr_name(ctx.attrs_by_id, field_id)} 的类型不支持加入唯一规则")
         if field_id in occupied_field_ids:
             raise BaseAppException(f"字段 {_get_attr_name(ctx.attrs_by_id, field_id)} 已被其他唯一规则使用")
+        if field_id in ctx.duplicate_field_ids:
+            raise BaseAppException(f"字段 {_get_attr_name(ctx.attrs_by_id, field_id)} 已被重复性检测使用，请先删除对应检测规则")
 
 
 def validate_unique_rules_against_existing_instances(
@@ -698,8 +717,38 @@ def _log_invalid_unique_rule_payload(model_id: str, operator: str, field_ids: li
     )
 
 
+def _iter_model_instances(model_id: str, fields: list[str]):
+    from apps.cmdb.constants.constants import INSTANCE
+    from apps.cmdb.graph.drivers.graph_client import GraphClient
+
+    cursor = None
+    while True:
+        params = [{"field": "model_id", "type": "str=", "value": model_id}]
+        if cursor is not None:
+            params.append({"field": "id", "type": "id>", "value": cursor})
+        with GraphClient() as ag:
+            page, _ = ag.query_entity(
+                INSTANCE,
+                params,
+                page={"skip": 0, "limit": 500},
+                fields=fields,
+                include_count=False,
+            )
+        if not page:
+            break
+        yield from page
+        if len(page) < 500:
+            break
+        next_cursor = page[-1]["_id"]
+        if cursor is not None and next_cursor <= cursor:
+            break
+        cursor = next_cursor
+
+
 def _raise_conflict_if_rules_invalid(model_id: str, operator: str, action: str, rules: list[ModelUniqueRule]) -> None:
-    conflicts = validate_unique_rules_against_existing_instances(model_id, rules, _query_model_instances(model_id))
+    ctx = build_unique_rule_context(model_id)
+    fields = sorted({"_id", "inst_uuid"} | {field_id for rule in rules for field_id in rule.field_ids})
+    conflicts = _collect_existing_instance_conflicts(rules, _iter_model_instances(model_id, fields), ctx.attrs_by_id)
     if not conflicts:
         return
 
@@ -847,6 +896,17 @@ def delete_unique_rule(model_id: str, rule_id: str, operator: str) -> list[dict[
     )
 
 
+_DUPLICATE_INCOMPARABLE_ATTR_TYPES = {"enum", "tag", "bool", "attachment", "image", "table", "pwd", "password"}
+
+
+def _duplicate_detection_change_blocked(next_attr: dict[str, Any] | None, operation: str) -> bool:
+    if operation == "delete":
+        return True
+    if operation != "update_type" or not next_attr:
+        return False
+    return str(next_attr.get("attr_type") or "") in _DUPLICATE_INCOMPARABLE_ATTR_TYPES
+
+
 def guard_attr_change_against_unique_rules(
     model_id: str,
     target_attr_id: str,
@@ -872,6 +932,8 @@ def guard_attr_change_against_unique_rules(
     """
 
     ctx = build_unique_rule_context(model_id)
+    if target_attr_id in ctx.duplicate_field_ids and _duplicate_detection_change_blocked(next_attr, operation):
+        raise BaseAppException("字段已被重复性检测使用，请先删除对应检测规则")
     matched_rules = [rule for rule in ctx.unique_rules if target_attr_id in rule.field_ids]
     if not matched_rules:
         return
@@ -1022,7 +1084,12 @@ def apply_unique_rules_to_attr_export_rows(
     ]
 
 
-def build_unique_rules_from_attr_rows(model_id: str, rows: list[dict[str, Any]]) -> list[ModelUniqueRule]:
+def build_unique_rules_from_attr_rows(
+    model_id: str,
+    rows: list[dict[str, Any]],
+    model_info: dict[str, Any] | None = None,
+    preserve_existing_ids: bool = False,
+) -> list[ModelUniqueRule]:
     """
     从 attr-{model_id} sheet 的 unique_rule_order 列重建规则列表。
 
@@ -1056,7 +1123,14 @@ def build_unique_rules_from_attr_rows(model_id: str, rows: list[dict[str, Any]])
     if len(grouped_field_ids) > UNIQUE_RULE_MAX_COUNT:
         raise BaseAppException(f"每个模型最多只能配置 {UNIQUE_RULE_MAX_COUNT} 条额外唯一规则")
 
-    ctx = build_unique_rule_context(model_id)
+    if model_info is None:
+        ctx = build_unique_rule_context(model_id)
+    else:
+        ctx = _context_from_model_info(model_info)
+    existing_ids = {}
+    if preserve_existing_ids:
+        for rule in ctx.unique_rules:
+            existing_ids.setdefault(tuple(rule.field_ids), rule.rule_id)
     generated_rules: list[ModelUniqueRule] = []
     temp_ctx = UniqueRuleCheckContext(
         model_id=model_id,
@@ -1069,7 +1143,8 @@ def build_unique_rules_from_attr_rows(model_id: str, rows: list[dict[str, Any]])
         field_ids = _deduplicate_field_ids(grouped_field_ids[order])
         payload = UniqueRulePayload(field_ids=field_ids)
         validate_unique_rule_payload(temp_ctx, payload)
-        generated_rules.append(ModelUniqueRule(rule_id=uuid.uuid4().hex, order=len(generated_rules) + 1, field_ids=field_ids))
+        rule_id = existing_ids.get(tuple(field_ids)) or uuid.uuid4().hex
+        generated_rules.append(ModelUniqueRule(rule_id=rule_id, order=len(generated_rules) + 1, field_ids=field_ids))
         temp_ctx.unique_rules = list(generated_rules)
 
     return reorder_unique_rules(generated_rules)

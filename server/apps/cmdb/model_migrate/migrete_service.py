@@ -672,7 +672,10 @@ class ModelMigrate:
 
                     existing_attr = existing_attr_map.get(attr_id)
                     if existing_attr:
-                        # 命中同 attr_id：做配置更新而非重复追加。
+                        # 内置初始化不改环境里已经存在的字段，避免覆盖客户改过的类型和约束。
+                        # 模型配置导入仍按种子表合并同 attr_id。
+                        if self.is_pre:
+                            continue
                         if self._merge_existing_attr_config(existing_attr, attr):
                             model_updated_attr_count += 1
                         continue
@@ -1082,14 +1085,6 @@ class ModelMigrate:
 
             logger.error(f"Error updating old models group: {traceback.format_exc()}")
 
-        try:
-            # 检查并修复旧实例的 organization 字段类型
-            self.check_and_update_old_instances_organization()
-        except Exception as err:  # noqa
-            import traceback
-
-            logger.error(f"Error updating old instances organization: {traceback.format_exc()}")
-
         return dict(
             classification=classification_resp,
             public_enum_libraries=public_enum_library_resp,
@@ -1122,9 +1117,10 @@ class ModelMigrate:
                 )
 
     def check_and_update_old_instances_organization(self):
-        """检查并修复旧实例的 organization 字段类型
+        """检查并修复旧实例的 organization 字段类型。
 
-        将单个整数类型的 organization 转换为列表类型，以保持与模型定义一致
+        启动不再调用这个方法。存量实例改由运行期一次性任务按页修复。
+        将单个整数类型的 organization 转换为列表类型，以保持与模型定义一致。
         """
         with GraphClient() as ag:
             # 查询所有实例

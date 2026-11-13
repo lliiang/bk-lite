@@ -115,10 +115,32 @@ def test_unchanged_host_is_not_written(mocker, existing_host):
     assert result["changed_instance_ids"] == []
 
 
-def test_legacy_string_cloud_is_healed_to_int(mocker, existing_host, desired_host):
+def test_equivalent_graph_types_are_not_rewritten(mocker, existing_host, desired_host):
     existing = {
         **existing_host,
         "cloud": "2",
+        "organization": ["2"],
+        "os_type": 2,
+        "node_id": desired_host["node_id"],
+        "inst_name": desired_host["inst_name"],
+    }
+    update = mocker.patch(f"{SERVICE}.InstanceManage.instance_update")
+
+    result = NodeMgmtSyncService._persist_hosts(
+        [desired_host],
+        existing_hosts={(existing["ip_addr"], 2): existing},
+        operator="system",
+        operation_id=str(GENERATION),
+    )
+
+    update.assert_not_called()
+    assert result["update"] == 0
+
+
+def test_real_cloud_change_still_writes_parsed_int(mocker, existing_host, desired_host):
+    existing = {
+        **existing_host,
+        "cloud": "1",
         "organization": desired_host["organization"],
         "os_type": desired_host["os_type"],
         "node_id": desired_host["node_id"],
@@ -131,7 +153,7 @@ def test_legacy_string_cloud_is_healed_to_int(mocker, existing_host, desired_hos
 
     result = NodeMgmtSyncService._persist_hosts(
         [desired_host],
-        existing_hosts={(existing["ip_addr"], 2): existing},
+        existing_hosts={(existing["ip_addr"], 1): existing},
         operator="system",
         operation_id=str(GENERATION),
     )
@@ -264,7 +286,8 @@ def test_retry_reloads_persisted_hosts_without_duplicate_create(mocker, sync_run
     assert first["summary"]["add_success"] == 1
     assert second["summary"]["add"] == 0
     assert second["summary"]["update"] == 0
-    assert existing_loader.call_count == 2
+    assert second["summary"]["source_unchanged"] is True
+    assert existing_loader.call_count == 1
     create.assert_called_once()
     ensure.assert_not_called()
     retry_run.refresh_from_db()
@@ -321,7 +344,10 @@ def test_changed_hosts_schedule_relation_reconcile_once(mocker, sync_run, existi
 
     NodeMgmtSyncService._do_sync_hosts(run, config)
 
-    reconcile.assert_called_once_with([7, 8])
+    reconcile.assert_called_once()
+    assert sorted(reconcile.call_args.args[0]) == [7, 8]
+    assert reconcile.call_args.kwargs["model_id"] == "host"
+    assert set(reconcile.call_args.kwargs["changed_fields_by_instance"][7]) >= {"organization", "os_type"}
 
 
 @pytest.mark.django_db
@@ -382,7 +408,7 @@ def test_multi_region_sync_loads_existing_hosts_once_and_reuses_snapshot(mocker,
 
     NodeMgmtSyncService._do_sync_hosts(run, config)
 
-    loader.assert_called_once_with(task_id=0, run=run)
+    loader.assert_called_once_with(task_id=0, run=run, fields=NodeMgmtSyncService.HOST_SYNC_READ_FIELDS)
 
 
 def test_persist_skips_when_ip_or_cloud_missing(mocker, desired_host):

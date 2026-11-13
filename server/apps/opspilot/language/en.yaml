@@ -299,11 +299,11 @@ tools:
       job_mgmt_run_library:
         description: Execute a library script by id. target_source is 作业管理目标 or 节点管理目标. target_ids is the id from search or list, comma-separated. Job targets use a numeric id. Nodes use the node primary key. Do not pass an IP.
       job_mgmt_run_custom:
-        description: Execute a custom script from the user's own words. script_type is shell, python, powershell, or bat. target_ids is the id from search or list, not an IP. Linux accepts shell and python. Windows accepts powershell and bat.
+        description: Execute a custom script after user confirmation; the agent may generate it. script_type is shell, python, powershell, or bat. target_ids is the id from search or list, not an IP. Linux accepts shell and python. Windows accepts powershell and bat.
       job_mgmt_distribute:
         description: Distribute files staged in this conversation. target_ids is the id from search or list, not an IP. A finished job reports only success or failure. An unfinished job returns the job record link and must not be called a failure.
       job_mgmt_query:
-        description: Query a job id already stored for this conversation. Do not submit again.
+        description: Query a job by id in the current organization, or the latest job recorded in this conversation when no id is given. Do not submit again.
       job_mgmt_schedule_watch:
         description: After the user agrees, check the same job id on an interval. Do not execute it again.
   cmdb:
@@ -944,25 +944,22 @@ tools:
       - python_execute_direct: Directly execute Python code
     tools:
       python_execute_direct:
-        description: Tool for directly executing Python code, high-risk and malicious code execution is prohibited, supports data processing and computation with execution results returned
+        description: Execute Python in a local Server subprocess with libraries, network access, and workspace file access
   shell:
     name: Shell Executor
     description: |
       Shell Tool Module
 
-      Execute commands in system shell for automation operations, building, deployment, and information retrieval scenarios.
-
-      **Security Requirements:**
-      1. High-risk commands are not allowed (e.g., rm -rf /, dd, mkfs, etc.)
-      2. Commands requiring interactive input are not allowed
-      3. Commands that may leak sensitive information are not allowed
-      4. Command purpose and risks should be clarified before execution
+      Execute commands in the local Server task workspace, sharing the task working directory with Python and skill execute.
+      Supports curl, pipes, redirects, and scripts. Commands run sequentially in one shell.
+      The batch has a 120-second timeout and a 64 KiB combined output limit; interactive input is unsupported.
+      Code runs with the Server OS identity and has no host isolation. Use SSH or K8s tools for target hosts.
 
       **Tool List:**
       - shell_execute: Execute shell command list, execute in order and return results
     tools:
       shell_execute:
-        description: Execute command list in system shell, execute in order and return results for each command including stdout, stderr and exit code
+        description: Execute shell commands sequentially in the local Server task workspace, sharing the task working directory; return combined output with the exit code on failure
   browser_use:
     name: Browser Automation
     description: |
@@ -1032,7 +1029,7 @@ tools:
       activedirectory_get_columns:
         description: List fields and data types for a selected Active Directory table. Output is CSV.
       activedirectory_run_query:
-        description: Run a read-only SELECT against Active Directory tables, with optional joins, filters, and sorting. Output is CSV.
+        description: Run a read-only SELECT against Active Directory tables, with optional joins, filters, and sorting. Output is CSV. One call reads every matching LDAP page; do not pass a page number. Equality, LIKE, AND, and OR on table columns are sent to the directory first, and the fetch limit applies to matching objects. Conditions that cannot be translated are applied after reading up to that limit. Each domain controller stops at its own fetch limit, or 10000 when unset, and the result says when it is truncated.
   elasticsearch:
     name: Elasticsearch
     description: |

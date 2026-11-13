@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DatePicker, Input, Select, Tooltip } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -31,12 +31,17 @@ import {
   type TableLikePaginationState,
 } from '@/app/ops-analysis/components/ops-analysis-widgets/table-like-data';
 import { supportsServerPagination } from '@/app/ops-analysis/utils/tablePagination';
+import { useTableBodyScrollY } from '@/app/ops-analysis/components/widgets/shared/useTableBodyScrollY';
+import styles from '@/app/ops-analysis/components/widgets/comTable.module.scss';
 import {
   applyTableRowFilters,
   buildTableQueryList,
 } from '@/app/ops-analysis/utils/tableQueryList';
-import { useTableBodyScrollY } from '@/app/ops-analysis/components/widgets/shared/useTableBodyScrollY';
-
+import {
+  modelCellDisplayText,
+  modelTableEmptyText,
+  readModelColumnPayload,
+} from '@/app/ops-analysis/utils/modelTableColumns';
 const { RangePicker } = DatePicker;
 const DEFAULT_CELL_MAX_WIDTH = 260;
 
@@ -66,7 +71,6 @@ const OpsAnalysisTable: React.FC<OpsAnalysisTableProps> = ({
   const { openPoint } = useWidgetDataLink(config);
   const dataLink = readWidgetInteraction(config);
   const dataLinkName = dataLink?.kind === 'data' ? dataLink.name : '';
-  const tableContainerRef = useRef<HTMLDivElement | null>(null);
   const [filters, setFilters] = useState<Record<string, any>>({});
   const [keywordDrafts, setKeywordDrafts] = useState<Record<string, string>>({});
   const [activeKeywordFieldKey, setActiveKeywordFieldKey] = useState<string>('');
@@ -93,15 +97,13 @@ const OpsAnalysisTable: React.FC<OpsAnalysisTableProps> = ({
       isPaginated: parsed.isPaginated,
     };
   }, [rawData, queryPagination.current, queryPagination.pageSize, supportsPaginationParams]);
+  const { slotRef: tableSlotRef, tableScrollY } = useTableBodyScrollY({
+    hasPagination: isPaginated,
+  });
   const displayedTableData = useMemo(
     () => applyTableRowFilters(tableData, filters),
     [filters, tableData],
   );
-  const tableScrollY = useTableBodyScrollY({
-    containerRef: tableContainerRef,
-    hasPagination: isPaginated,
-  });
-
   const filterFields = useMemo<TableFilterFieldConfig[]>(() => {
     return config?.tableConfig?.filterFields || [];
   }, [config?.tableConfig?.filterFields]);
@@ -133,7 +135,10 @@ const OpsAnalysisTable: React.FC<OpsAnalysisTableProps> = ({
   const columnConfigs = useMemo((): TableColumnConfigItem[] => {
     const visible = resolveTableLikeColumns({
       configuredColumns: config?.tableConfig?.columns,
+      columnModelKey: config?.tableConfig?.columnModelKey,
+      modelColumns: readModelColumnPayload(rawData),
       schemaFields: dataSource?.field_schema,
+      queryObject: rawData?.query_object,
       rows: tableData,
     }).filter((col) => col.visible);
     return withInteractionActionColumn(visible, dataLink, surface, {
@@ -143,7 +148,7 @@ const OpsAnalysisTable: React.FC<OpsAnalysisTableProps> = ({
       visible: true,
       order: visible.length,
     });
-  }, [config?.tableConfig?.columns, dataLink, dataSource?.field_schema, surface, t, tableData]);
+  }, [config?.tableConfig?.columnModelKey, config?.tableConfig?.columns, dataLink, dataSource?.field_schema, rawData, surface, t, tableData]);
 
   const antColumns = useMemo((): ColumnsType<TableDataItem> => {
     const colGaugeMax: Record<string, number> = {};
@@ -178,7 +183,12 @@ const OpsAnalysisTable: React.FC<OpsAnalysisTableProps> = ({
           }
 
           const mapping = applyValueMapping(text, col.valueMappings);
-          const cellText = text === null || text === undefined ? '' : String(text);
+          const modelText = modelCellDisplayText(text, col, record);
+          const cellText = modelText !== null
+            ? modelText
+            : text === null || text === undefined
+              ? ''
+              : String(text);
           const baseText = cellText.trim() ? cellText : '--';
           const displayText = mapping?.text !== undefined ? mapping.text : baseText;
 
@@ -450,17 +460,24 @@ const OpsAnalysisTable: React.FC<OpsAnalysisTableProps> = ({
     );
   };
 
+  const modelEmptyText = modelTableEmptyText(
+    dataSource?.rest_api,
+    config?.params as Record<string, unknown> | undefined,
+    t,
+  );
+
   return (
-    <div className="mt-2 flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col pt-2">
       {renderFilters()}
 
-      <div ref={tableContainerRef} className="min-h-0 flex-1 overflow-hidden">
+      <div ref={tableSlotRef} className={`${styles.opsTableScroll} min-h-0 flex-1 overflow-hidden`}>
         <CustomTable
           columns={antColumns}
           dataSource={displayedTableData}
           loading={loading}
           rowKey={(record, index) => record.id || record.key || index?.toString() || '0'}
           size="small"
+          locale={modelEmptyText ? { emptyText: modelEmptyText } : undefined}
           pagination={
             isPaginated
               ? {
@@ -476,7 +493,10 @@ const OpsAnalysisTable: React.FC<OpsAnalysisTableProps> = ({
               : false
           }
           onChange={isPaginated ? handleTableChange : undefined}
-          scroll={{ x: 'max-content', y: tableScrollY }}
+          scroll={{
+            x: 'max-content',
+            y: tableScrollY,
+          }}
         />
       </div>
     </div>

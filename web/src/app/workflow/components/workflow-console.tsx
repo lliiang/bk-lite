@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeftOutlined, CloseOutlined, CopyOutlined, HistoryOutlined, PlayCircleOutlined, PlusOutlined, SaveOutlined, SendOutlined, UploadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CloseOutlined, CopyOutlined, FileSearchOutlined, HistoryOutlined, PlayCircleOutlined, PlusOutlined, SaveOutlined, SendOutlined, UploadOutlined } from '@ant-design/icons';
 import { applyEdgeChanges, Background, BackgroundVariant, ReactFlow, type Connection, type Edge, type EdgeChange, type Node, useEdgesState, useNodesState } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Alert, App, Button, Descriptions, Drawer, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Spin, Tag, Timeline, Typography, Upload } from 'antd';
@@ -57,7 +57,8 @@ const ACTIVE_DEBUG_STATUSES = new Set(['QUEUED', 'RUNNING', 'WAITING_APPROVAL', 
 function canvasTestStateFromExecutionNode(state: ExecutionNodeState): WorkflowCanvasNodeTestState {
   if (state === 'RUNNING' || state === 'WAITING' || state === 'ACTIONABLE') return 'running';
   if (state === 'FAILED' || state === 'TIMED_OUT') return 'failed';
-  if (state === 'SUCCESS' || state === 'WARNING' || state === 'SKIPPED') return 'success';
+  // SKIPPED（分支未走 / 终止收口）不打角标，避免误标成功或与跳过混淆。
+  if (state === 'SUCCESS' || state === 'WARNING') return 'success';
   return 'idle';
 }
 
@@ -1072,7 +1073,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     setDirty(true);
   };
 
-  // MVP 暂不展示工具栏「校验」；发布/调试已覆盖同一套服务端校验。改为 true 即可重新开放按钮。
+  // 暂不展示工具栏「校验」；发布/调试已覆盖同一套服务端校验。改为 true 即可重新开放按钮。
   const showValidateButton = false;
 
   const validate = async () => {
@@ -1279,15 +1280,15 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     });
   };
 
-  const onDebugPrimaryClick = () => {
-    if (debugExecution) {
-      setInspectorOpen(false);
-      setDebugDrawerOpen(true);
-      return;
-    }
-    // 不跨页探测未终态 DEBUG：离开再进仍显示「调试流程」，点击直接新开。
-    openDebugDialog();
+  // 不跨页探测未终态 DEBUG：离开再进仍显示「调试流程」，点击直接新开。
+  const onDebugPrimaryClick = () => openDebugDialog();
+
+  const openDebugDetails = () => {
+    setInspectorOpen(false);
+    setDebugDrawerOpen(true);
   };
+
+  const debugSessionTerminal = Boolean(debugExecution && !ACTIVE_DEBUG_STATUSES.has(debugExecution.status));
 
   useEffect(() => {
     if (!debugExecution || !ACTIVE_DEBUG_STATUSES.has(debugExecution.status)) return;
@@ -1419,12 +1420,39 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
     }));
     setDirty(true);
   };
-  const interactiveEdges = edges.map((edge) => ({
-    ...edge,
-    type: 'workflowCanvas' as const,
-    sourceHandle: edge.sourceHandle ?? (nodes.find((node) => node.id === edge.source)?.data.taskType === 'SWITCH' ? 'true' : undefined),
-    data: { ...(edge.data || {}), readOnly: !canvasEditable, onRemove: removeEdge },
-  }));
+  const interactiveEdges = edges.map((edge) => {
+    const sourceNode = nodes.find((node) => node.id === edge.source);
+    const sourceHandle = edge.sourceHandle ?? (sourceNode?.data.taskType === 'SWITCH' ? 'true' : undefined);
+    const branchOptions = sourceNode?.data.branches?.length
+      ? sourceNode.data.branches
+      : sourceNode?.data.taskType === 'SWITCH'
+        ? [{ id: 'true', label: '满足' }, { id: 'false', label: '不满足' }]
+        : sourceNode?.data.taskType === 'HUMAN'
+          ? [{ id: 'true', label: '通过' }, { id: 'false', label: '驳回' }]
+          : [];
+    const branch = sourceHandle ? branchOptions.find((item) => item.id === sourceHandle) : undefined;
+    const branchLabel = branch
+      ? (
+        branch.label === '通过' || (sourceNode?.data.taskType === 'HUMAN' && branch.id === 'true')
+          ? t('workflowOrchestration.editor.approvalBranchPass', '通过')
+          : branch.label === '驳回' || (sourceNode?.data.taskType === 'HUMAN' && branch.id === 'false')
+            ? t('workflowOrchestration.editor.approvalBranchReject', '驳回')
+            : branch.label === '超时' || branch.id === 'timeout'
+              ? t('workflowOrchestration.editor.approvalBranchTimeout', '超时')
+              : branch.label === '满足' || (sourceNode?.data.taskType === 'SWITCH' && branch.id === 'true')
+                ? t('workflowOrchestration.editor.conditionBranchMatch', '满足')
+                : branch.label === '不满足' || (sourceNode?.data.taskType === 'SWITCH' && branch.id === 'false')
+                  ? t('workflowOrchestration.editor.conditionBranchMiss', '不满足')
+                  : branch.label
+      )
+      : undefined;
+    return {
+      ...edge,
+      type: 'workflowCanvas' as const,
+      sourceHandle,
+      data: { ...(edge.data || {}), readOnly: !canvasEditable, onRemove: removeEdge, branchLabel },
+    };
+  });
   const tidyCanvas = async () => {
     setNodes(await layoutWorkflowCanvas(nodes, edges));
     setDirty(true);
@@ -1433,13 +1461,25 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
   const firstNodeOnly = nodes.length === 0;
   const waitingWebhookExists = workflowTriggerNodes(metadata).some((item) => item.trigger_type === 'WEBHOOK' && item.config.response_mode === 'WAIT');
   const webhookResponseExists = (metadata.return_nodes || []).some((item) => item.return_type === 'WEBHOOK');
+  const triggerHints = {
+    FORM: t('workflowOrchestration.editor.formTriggerHint', '由人工填写表单后启动流程'),
+    SCHEDULE: t('workflowOrchestration.editor.scheduleTriggerHint', '按计划时间自动启动流程'),
+    WEBHOOK: t('workflowOrchestration.editor.webhookTriggerHint', '由外部 HTTP 回调启动流程'),
+    NATS: t('workflowOrchestration.editor.natsTriggerHint', '由 NATS 事件消息启动流程'),
+  } as const;
   const allPickerGroups: WorkflowPickerGroup[] = [
     {
       key: 'trigger',
       title: t('workflowOrchestration.atom.nodeType.trigger', '触发'),
       description: t('workflowOrchestration.editor.triggerGroupHint', '定义流程从何时、以什么输入开始。'),
       items: (pendingSource ? [] : ['FORM', 'SCHEDULE', 'WEBHOOK', 'NATS'] as const)
-        .map((type) => ({ key: type, title: triggerLabels[type], description: t('workflowOrchestration.editor.createEntry', '创建一个流程入口'), icon: <AtomIcon nodeType="TRIGGER" triggerType={type} className="text-2xl" />, onClick: () => addTrigger(type) }))
+        .map((type) => ({
+          key: type,
+          title: triggerLabels[type],
+          description: triggerHints[type],
+          icon: <AtomIcon nodeType="TRIGGER" triggerType={type} className="text-2xl" />,
+          onClick: () => addTrigger(type),
+        }))
         .filter((item) => matchesPickerQuery(`${item.title} ${item.key} ${item.description}`)),
     },
     {
@@ -1530,7 +1570,7 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
             const supported = (triggerIds.has(connection.source) && topLevel.has(connection.target))
               || (topLevel.has(connection.source) && topLevel.has(connection.target))
               || (topLevel.has(connection.source) && returnIds.has(connection.target));
-            if (!supported) { message.warning(t('workflowOrchestration.editor.unsupportedConnection', 'MVP 仅支持连接触发器、顶层节点和响应节点；嵌套路径由控制节点配置')); return; }
+            if (!supported) { message.warning(t('workflowOrchestration.editor.unsupportedConnection', '仅支持连接触发器、顶层节点和响应节点；嵌套路径由控制节点配置')); return; }
             const nextVisibleEdges = [
               ...edges.filter((edge) => !(connection.sourceHandle && edge.source === connection.source && edge.sourceHandle === connection.sourceHandle)),
               { id: `${connection.source}-${connection.target}-${Date.now()}`, source: connection.source!, target: connection.target!, sourceHandle: connection.sourceHandle, targetHandle: connection.targetHandle },
@@ -1560,15 +1600,28 @@ export function WorkflowOrchestrationConsole({ workflowId, initialName, mode = '
         )}
         {!readOnly && !pickerOpen && (
           debugExecution ? (
-            <WorkflowPermission operation="View" area="executions" instancePermissions={debugExecution.permission}>
-              <Button
-                className="absolute bottom-6 left-1/2 z-20 h-9! -translate-x-1/2 rounded-md! border-[var(--theme-color-status-warning)]! bg-[var(--theme-color-status-warning)]! text-white! shadow-md"
-                icon={<PlayCircleOutlined />}
-                onClick={onDebugPrimaryClick}
-              >
-                {t('workflowOrchestration.editor.debugDetails', '调试详情')}
-              </Button>
-            </WorkflowPermission>
+            <div className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
+              {debugSessionTerminal ? (
+                <WorkflowPermission operation="Execute" instancePermissions={workflow.permission}>
+                  <Button
+                    className="h-9! rounded-md! border-[var(--theme-color-status-warning)]! bg-[var(--theme-color-status-warning)]! text-white! shadow-md"
+                    icon={<PlayCircleOutlined />}
+                    onClick={onDebugPrimaryClick}
+                  >
+                    {t('workflowOrchestration.editor.debugAgain', '重新调试')}
+                  </Button>
+                </WorkflowPermission>
+              ) : null}
+              <WorkflowPermission operation="View" area="executions" instancePermissions={debugExecution.permission}>
+                <Button
+                  className="h-9! rounded-md! border-[var(--color-border-2)]! bg-[var(--color-bg)]! text-[var(--color-text-1)]! shadow-md"
+                  icon={<FileSearchOutlined />}
+                  onClick={openDebugDetails}
+                >
+                  {t('workflowOrchestration.editor.debugDetails', '调试详情')}
+                </Button>
+              </WorkflowPermission>
+            </div>
           ) : (
             <WorkflowPermission operation="Execute" instancePermissions={workflow.permission}>
               <Button

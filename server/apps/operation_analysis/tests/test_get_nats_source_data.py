@@ -333,7 +333,7 @@ class TestUpdateRequestParamsGuard:
 
 
 class TestLocalRpcOverlayHandlers:
-    """IS_LOCAL_RPC=1 时叠色两个 rest_api 走本进程，避免远端旧 NATS worker 无 responder。"""
+    """IS_LOCAL_RPC=1 时叠色 rest_api 走本进程，避免远端旧 NATS worker 无 responder。"""
 
     @pytest.mark.parametrize(
         "namespace,path,module",
@@ -341,6 +341,11 @@ class TestLocalRpcOverlayHandlers:
             ("cmdb", "get_monitor_ids_by_inst_uuids", "apps.cmdb.nats.nats"),
             ("monitor", "query_latest_active_alerts", "apps.monitor.nats.monitor"),
             ("monitor", "query_latest_interface_metrics", "apps.monitor.nats.monitor"),
+            ("default", "get_active_alert_top", "apps.alerts.nats.nats"),
+            ("cmdb", "get_governance_health_overview", "apps.cmdb_enterprise.governance.nats"),
+            ("cmdb", "get_governance_health_trend", "apps.cmdb_enterprise.governance.nats"),
+            ("cmdb", "get_governance_health_rank", "apps.cmdb_enterprise.governance.nats"),
+            ("cmdb", "get_governance_health_problem_top", "apps.cmdb_enterprise.governance.nats"),
         ],
     )
     def test_overlay_apis_use_app_client_when_is_local_rpc(self, monkeypatch, namespace, path, module):

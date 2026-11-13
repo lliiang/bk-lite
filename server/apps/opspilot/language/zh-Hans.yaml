@@ -294,11 +294,11 @@ tools:
       job_mgmt_run_library:
         description: 按脚本编号执行脚本库脚本。target_source 填作业管理目标或节点管理目标。target_ids 填查询结果的 id，多个用英文逗号连接；作业管理是数字 id，节点管理是节点主键，不要填 IP。
       job_mgmt_run_custom:
-        description: 执行用户原话中的自定义脚本。script_type 只能是 shell、python、powershell、bat。target_ids 填查询结果的 id，不要填 IP。Linux 只接受 shell 和 python，Windows 只接受 powershell 和 bat。
+        description: 执行经用户确认的自定义脚本，可由智能体生成。script_type 只能是 shell、python、powershell、bat。target_ids 填查询结果的 id，不要填 IP。Linux 只接受 shell 和 python，Windows 只接受 powershell 和 bat。
       job_mgmt_distribute:
         description: 分发本会话暂存文件。target_ids 填查询结果的 id，不要填 IP。终态只有成功或失败。未结束时给出作业记录链接，请用户到作业管理查看，不要说成失败。
       job_mgmt_query:
-        description: 查询本会话已记录的作业号，不重新提交。
+        description: 按作业号查询当前组织的作业；未指定时查询本会话最近的作业，不重新提交。
       job_mgmt_schedule_watch:
         description: 用户同意后按间隔查看同一个作业号，不重新执行。
   cmdb:
@@ -931,7 +931,7 @@ tools:
       - executor: Python代码执行工具
 
       **主要特性：**
-      - 安全执行Python代码
+      - 在 Server 子进程中执行 Python 代码
       - 支持数据处理和计算
       - 返回执行结果
 
@@ -939,25 +939,22 @@ tools:
       - python_execute_direct: 直接执行Python代码
     tools:
       python_execute_direct:
-        description: 直接执行Python代码的工具，不允许执行高危的、恶意的代码，支持数据处理和计算并返回执行结果
+        description: 在 Server 子进程中执行 Python，支持常用库、网络访问和工作目录文件读写
   shell:
     name: Shell执行
     description: |
       Shell工具模块
 
-      在系统shell中执行命令，用于自动化运维、构建、部署、信息获取等场景。
-
-      **安全要求：**
-      1. 不允许执行高危命令（如 rm -rf /, dd, mkfs 等）
-      2. 不允许执行需要交互式输入的命令
-      3. 不允许执行可能泄露敏感信息的命令
-      4. 执行前应明确命令用途与风险
+      在 Server 内执行命令，与 Python 和技能 execute 共享本轮工作目录。
+      支持 curl、管道、重定向和脚本执行。命令列表在同一个 shell 中依次执行。
+      默认总超时 120 秒，合并输出最多 64 KiB，不支持交互式输入。
+      代码拥有 Server 运行用户的系统权限，不提供宿主隔离；操作目标主机请使用 SSH、K8s 等对应工具。
 
       **工具列表：**
       - shell_execute: 执行shell命令列表，按顺序执行并返回结果
     tools:
       shell_execute:
-        description: 在系统shell中执行命令列表，按顺序执行并返回每个命令的执行结果，包括标准输出、标准错误和退出码
+        description: 在 Server 本地任务工作目录中依次执行 shell 命令，返回合并输出，失败时附带退出码
   browser_use:
     name: 浏览器自动化
     description: |
@@ -1027,7 +1024,7 @@ tools:
       activedirectory_get_columns:
         description: 查看指定表的字段列表与类型说明，结果为 CSV。
       activedirectory_run_query:
-        description: 对 Active Directory 虚拟表执行只读 SELECT 查询，支持 JOIN、条件筛选与排序，结果为 CSV。
+        description: 对 Active Directory 虚拟表执行只读 SELECT 查询，支持 JOIN、条件筛选与排序，结果为 CSV。一次查询会在内部翻完匹配的 LDAP 页，不需要指定页码。列上的等于、LIKE、AND、OR 会先交给域控筛选，单次查询上限只作用于匹配对象；无法下推的条件才先读到上限再在本地过滤。每个域控按自己配置的条数停止，未配置时为 10000 条，超出时结果会标明已截断。
   elasticsearch:
     name: Elasticsearch
     description: |

@@ -11,7 +11,7 @@ case ${1:-} in
   '') ;;
   *) echo '用法：bash run.sh [--host]' >&2; exit 2 ;;
 esac
-docker build -t physcial-server-ssh-target:qa .
+docker build -t physical-server-ssh-target:qa .
 dir=$(mktemp -d "$HOME/.bklite-ssh.XXXXXXXX")
 export QA_SECRET_FILE="$dir/password"
 cleanup() {

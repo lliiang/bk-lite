@@ -1,7 +1,8 @@
+# flake8: noqa: E402
 #!/usr/bin/env python3
 """对 live SSH 目标跑两次物理服务器 nic 入库路径（不另起 BK-Lite 产品栈）。
 
-1. ssh 传输并执行 physcial_server_default_discover.sh（两次）
+1. ssh 传输并执行 physical_server_default_discover.sh（两次）
 2. parse_server_info → HostCollect / PhysicalServerCollectionPlugin.format_metrics
 3. Management.controller 两次（第二次 old_data=第一次已入库 nic）
 
@@ -21,7 +22,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[5]
 SERVER_ROOT = REPO_ROOT / "server"
 STARGAZER_ROOT = REPO_ROOT / "agents" / "stargazer"
-DISCOVER_SCRIPT = STARGAZER_ROOT / "plugins" / "inputs" / "physcial_server" / "physcial_server_default_discover.sh"
+DISCOVER_SCRIPT = STARGAZER_ROOT / "plugins" / "inputs" / "physical_server" / "physical_server_default_discover.sh"
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings")
 os.environ["DB_ENGINE"] = "sqlite"
@@ -37,12 +38,11 @@ import django
 
 django.setup()
 
+from plugins.inputs.physical_server.server_info_parse import parse_server_info
+
 from apps.cmdb.collection.common import Management
-from apps.cmdb.collection.plugins.community.host.physical_server import (
-    PhysicalServerCollectionPlugin,
-)
+from apps.cmdb.collection.plugins.community.host.physical_server import PhysicalServerCollectionPlugin
 from apps.cmdb.tests.test_collect_management_service import FakeGraph
-from plugins.inputs.physcial_server.server_info_parse import parse_server_info
 
 PARENT_NAME = os.environ.get("PHYS_SERVER_INST_NAME", "srv-live-1")
 
@@ -54,7 +54,7 @@ def ssh_discover() -> str:
         *compose,
         "exec",
         "-T",
-        "physcial-server-ssh-target",
+        "physical-server-ssh-target",
         "env",
         "SSH_ASKPASS_REQUIRE=force",
         "SSH_ASKPASS=/run/qa_askpass",
@@ -86,7 +86,7 @@ def nics_to_vm_rows(parsed_nics, now: int):
 
 def format_nics(vm_rows):
     original_model_id = PhysicalServerCollectionPlugin.model_id
-    PhysicalServerCollectionPlugin.model_id = property(lambda self: "physcial_server")
+    PhysicalServerCollectionPlugin.model_id = property(lambda self: "physical_server")
     try:
         plugin = PhysicalServerCollectionPlugin(PARENT_NAME, "cmdb_1", 1)
         plugin.inst_name = PARENT_NAME
@@ -166,8 +166,8 @@ def main() -> int:
 
     def query_entity(label, conds):
         fields = {item["field"]: item.get("value") for item in conds}
-        if fields.get("model_id") == "physcial_server":
-            return ([{"_id": 1, "inst_name": PARENT_NAME, "model_id": "physcial_server"}], 1)
+        if fields.get("model_id") == "physical_server":
+            return ([{"_id": 1, "inst_name": PARENT_NAME, "model_id": "physical_server"}], 1)
         return ([], 0)
 
     def create_edge(*args, **kwargs):
@@ -253,13 +253,13 @@ def main() -> int:
     if not created_edges:
         errors.append("no contains edges written")
     for edge in created_edges:
-        if edge["src_model_id"] != "physcial_server" or edge["dst_model_id"] != "nic":
+        if edge["src_model_id"] != "physical_server" or edge["dst_model_id"] != "nic":
             errors.append(f"wrong model endpoints: {edge}")
         if edge["src_inst_id"] != 1 or edge["dst_inst_id"] == 1:
             errors.append(f"wrong instance endpoints: {edge}")
         if edge["create_edge_src"] != 1 or edge["create_edge_dst"] == 1:
             errors.append(f"reversed create_edge args: {edge}")
-        if edge["model_asst_id"] != "physcial_server_contains_nic":
+        if edge["model_asst_id"] != "physical_server_contains_nic":
             errors.append(f"wrong model_asst_id: {edge}")
 
     if errors:
@@ -268,7 +268,7 @@ def main() -> int:
             print(f"  - {item}")
         return 3
 
-    print("OK twice-collect nic count unchanged; contains src=physcial_server dst=nic")
+    print("OK twice-collect nic count unchanged; contains src=physical_server dst=nic")
     return 0
 
 

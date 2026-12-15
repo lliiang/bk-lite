@@ -1,26 +1,26 @@
 # -- coding: utf-8 --
-# @File: physcial_server_info.py.py
+# @File: physical_server_info.py.py
 # @Time: 2025/12/25 11:14
 # @Author: windyzhao
 import asyncio
 import json
 from typing import Any, Dict
 
-from plugins.inputs.physcial_server.redfish_info import PhyscialServerRedfishInfo
-from plugins.inputs.physcial_server.server_info_parse import parse_server_info
+from plugins.inputs.physical_server.redfish_info import PhysicalServerRedfishInfo
+from plugins.inputs.physical_server.server_info_parse import parse_server_info
 from plugins.script_executor import SSHPlugin
 from sanic.log import logger
 
 
-class PhyscialServerProtocolInfo:
+class PhysicalServerProtocolInfo:
     """物理服务器带外协议入口；旧任务默认走 IPMI。"""
 
     def __init__(self, kwargs, *, transport=None):
         protocol = str(kwargs.get("collection_protocol") or "ipmi").strip().lower()
         if protocol == "redfish":
-            self.collector = PhyscialServerRedfishInfo(kwargs, transport=transport)
+            self.collector = PhysicalServerRedfishInfo(kwargs, transport=transport)
         elif protocol == "ipmi":
-            self.collector = PhyscialServerIPMIInfo(kwargs)
+            self.collector = PhysicalServerIPMIInfo(kwargs)
         else:
             raise ValueError("physical server protocol must be ipmi or redfish")
 
@@ -36,12 +36,12 @@ class PhyscialServerProtocolInfo:
         return await probe()
 
 
-class PhyscialServerInfo(SSHPlugin):
+class PhysicalServerInfo(SSHPlugin):
     async def list_all_resources(self, need_raw=False):
         """
         Convert collected data to a standard format.
         """
-        model_id = self.model_id or "physcial_server"
+        model_id = self.model_id or "physical_server"
         try:
             data = await super().list_all_resources(need_raw=True)
             if "===" in data.get("result", ""):
@@ -63,7 +63,7 @@ class PhyscialServerInfo(SSHPlugin):
                 result = {"success": True, "result": {model_id: [{}]}}
         except Exception as err:
             logger.exception(
-                "event=physcial_server_collect_failed host=%s model_id=%s task_id=%s failed_stage=%s error_type=%s",
+                "event=physical_server_collect_failed host=%s model_id=%s task_id=%s failed_stage=%s error_type=%s",
                 self.host,
                 self.model_id,
                 self.collection_task_id,
@@ -74,14 +74,14 @@ class PhyscialServerInfo(SSHPlugin):
         return result
 
 
-class PhyscialServerIPMIInfo:
+class PhysicalServerIPMIInfo:
     def __init__(self, kwargs):
         self.host = kwargs.get("host", "")
         self.port = int(kwargs.get("port", 623))
         self.username = kwargs.get("username", kwargs.get("user", ""))
         self.password = kwargs.get("password", "")
         self.privilege = kwargs.get("privilege")
-        self.model_id = kwargs.get("model_id", "physcial_server")
+        self.model_id = kwargs.get("model_id", "physical_server")
 
     async def list_all_resources(self):
         return await asyncio.to_thread(self._list_all_resources_sync)
@@ -91,7 +91,7 @@ class PhyscialServerIPMIInfo:
             try:
                 from pyghmi.ipmi.command import Command
             except Exception as exc:  # noqa: BLE001
-                raise RuntimeError("pyghmi is required for physcial_server IPMI collection") from exc
+                raise RuntimeError("pyghmi is required for physical_server IPMI collection") from exc
 
             # 这里只做带外 identity / FRU 风格数据采集，不尝试补齐 SSH 路径负责的 disk/memory/nic/gpu。
             command = Command(
@@ -105,7 +105,7 @@ class PhyscialServerIPMIInfo:
             system_info = inventory.get("System", {}) or {}
 
             result_data = {
-                # 返回字段直接对齐 physcial_server IPMI 白名单，便于后续 formatter 做最小映射。
+                # 返回字段直接对齐 physical_server IPMI 白名单，便于后续 formatter 做最小映射。
                 "ip_addr": self.host,
                 "port": self.port,
                 "serial_number": first_value(system_info, "Serial Number"),

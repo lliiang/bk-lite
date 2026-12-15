@@ -1,7 +1,7 @@
 services:
-  physcial-server-ssh-target:
+  physical-server-ssh-target:
     build: .
-    image: physcial-server-ssh-target:qa
+    image: physical-server-ssh-target:qa
     secrets: [ssh_password]
     healthcheck:
       test: ["CMD", "ssh-keyscan", "-T", "2", "-t", "ed25519", "127.0.0.1"]

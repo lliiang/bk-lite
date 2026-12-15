@@ -60,9 +60,9 @@ class PhysicalServerProtocolCollectionPlugin(BaseProtocolCollectionPlugin):
     def set_nic_mac(self, data, *args, **kwargs):
         return HostCollectMetrics.set_nic_mac(self, data, *args, **kwargs)
 
-    supported_model_id = "physcial_server"
+    supported_model_id = "physical_server"
     metric_names = (
-        "physcial_server_info_gauge",
+        "physical_server_info_gauge",
         "disk_info_gauge",
         "memory_info_gauge",
         "nic_info_gauge",

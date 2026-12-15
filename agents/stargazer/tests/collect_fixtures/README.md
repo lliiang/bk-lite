@@ -167,9 +167,9 @@ cd agents/stargazer
 
 QA 若要 Docker 模拟真实 SSH 采集两次、核对 nic 数量不变，用：
 
-`agents/stargazer/tests/collect_fixtures/physcial_server_ssh_target/README.md`
+`agents/stargazer/tests/collect_fixtures/physical_server_ssh_target/README.md`
 
-- compose：`physcial_server_ssh_target/docker-compose.yaml`
-- 服务：`physcial-server-ssh-target`
+- compose：`physical_server_ssh_target/docker-compose.yaml`
+- 服务：`physical-server-ssh-target`
 - 运行 `bash run.sh`，服务与客户端共享本次临时凭据。
 - 默认不发布端口。仅手工联调使用 `bash run.sh --host` 开放本机 12226。

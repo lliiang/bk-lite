@@ -23,7 +23,7 @@ class IsolationTest(unittest.TestCase):
         config = json.loads(
             subprocess.check_output(compose + ["config", "--format", "json"], cwd=HERE, env=dict(os.environ, QA_SECRET_FILE="/tmp/example"))
         )
-        service = config["services"]["physcial-server-ssh-target"]
+        service = config["services"]["physical-server-ssh-target"]
         self.assertFalse(service.get("ports"))
         self.assertFalse(service.get("privileged"))
         self.assertTrue(config["networks"]["default"]["internal"])
@@ -35,7 +35,7 @@ class IsolationTest(unittest.TestCase):
                 env=dict(os.environ, QA_SECRET_FILE="/tmp/example"),
             )
         )
-        self.assertEqual(host["services"]["physcial-server-ssh-target"]["ports"][0]["host_ip"], "127.0.0.1")
+        self.assertEqual(host["services"]["physical-server-ssh-target"]["ports"][0]["host_ip"], "127.0.0.1")
 
     def test_failure_cleans_project_and_rotates_secret(self):
         import tempfile
@@ -44,7 +44,8 @@ class IsolationTest(unittest.TestCase):
             root = Path(tmp)
             for name in ("docker", "docker-compose"):
                 cmd = root / name
-                cmd.write_text("""#!/bin/sh
+                cmd.write_text(
+                    """#!/bin/sh
 case "$1" in
   build) exit 0 ;;
   up)
@@ -54,10 +55,13 @@ case "$1" in
     exit 9 ;;
   down) echo "$COMPOSE_PROJECT_NAME" >> "$HOME/cleaned" ;;
 esac
-""")
+"""
+                )
                 cmd.chmod(0o700)
             for _ in range(2):
-                result = subprocess.run(["bash", "run.sh"], check=False, cwd=HERE, env=dict(os.environ, HOME=tmp, PATH=tmp + ":" + os.environ["PATH"]))
+                result = subprocess.run(
+                    ["bash", "run.sh"], check=False, cwd=HERE, env=dict(os.environ, HOME=tmp, PATH=tmp + ":" + os.environ["PATH"])
+                )
                 self.assertEqual(result.returncode, 9)
             for file in ("hashes", "cleaned"):
                 self.assertEqual(len(set((root / file).read_text().splitlines())), 2)
